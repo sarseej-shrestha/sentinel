@@ -167,7 +167,7 @@ class Catalog(StrictModel):
 def create_app(database, state, static_dir=None, *, demo_dir=None, forecast_cache=None):
     public = demo_dir is not None
     service = Application(
-        database, state, forecast_cache=forecast_cache, query_timeout=15.0 if public else 3.0
+        database, state, forecast_cache=forecast_cache, query_timeout=35.0 if public else 3.0
     )
     app = FastAPI(title="Sentinel", version="1.0", docs_url=None, redoc_url=None)
     app.state.service = service
