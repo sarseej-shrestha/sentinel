@@ -54,7 +54,8 @@ def fixture_forecasts(con):
 
 
 class Application:
-    def __init__(self, database, state, *, forecast_cache=None):
+    def __init__(self, database, state, *, forecast_cache=None, query_timeout=3.0):
+        self.query_timeout = query_timeout
         self.database = Path(database).resolve()
         if not self.database.is_file():
             raise ValueError("Build the versioned synthetic database before launching")
@@ -100,7 +101,9 @@ class Application:
                 pass
         return self.analyze_question(task.question(), task, analysis_id=analysis_id)
 
-    def analyze_question(self, question, task=None, *, query_timeout=3.0, analysis_id=None):
+    def analyze_question(self, question, task=None, *, query_timeout=None, analysis_id=None):
+        if query_timeout is None:
+            query_timeout = self.query_timeout
         started = time.perf_counter()
         if hashlib.sha256(self.database.read_bytes()).hexdigest() != self.dataset_fingerprint:
             raise ValueError(
@@ -152,7 +155,11 @@ class Application:
                     else "No matching observations."
                 )
         forecast_context = None
-        if record.get("query_plan", {}).get("intent") == "forecast" and query:
+        if (
+            record.get("query_plan", {}).get("intent") == "forecast"
+            and query
+            and query["status"] in {"ok", "empty"}
+        ):
             history = (
                 [r["record"] for r in source["records"] if r["kind"] == "demand"]
                 if source

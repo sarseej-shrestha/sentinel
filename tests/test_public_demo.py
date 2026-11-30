@@ -139,3 +139,16 @@ def test_public_inference_budget_counts_attempts_across_restart(tmp_path, monkey
     assert global_limit.value.status_code == 429
     now += 86400
     restarted.reserve_call(second)
+
+
+def test_forecast_timeout_is_not_reported_as_missing_history(tmp_path):
+    from sentinel.application import Application
+    from sentinel.tasks import Task
+
+    db = build_database(tmp_path / "fixture.duckdb")
+    service = Application(db, tmp_path / "state.sqlite3", query_timeout=0)
+    task = Task(kind="forecast", product_id="P1", warehouse_id="W3")
+    result = service.analyze(task)
+    assert result["state"] == "error"
+    assert "deadline" in result["message"]
+    assert result["forecast_context"] is None

@@ -165,10 +165,12 @@ class Catalog(StrictModel):
 
 
 def create_app(database, state, static_dir=None, *, demo_dir=None, forecast_cache=None):
-    service = Application(database, state, forecast_cache=forecast_cache)
+    public = demo_dir is not None
+    service = Application(
+        database, state, forecast_cache=forecast_cache, query_timeout=15.0 if public else 3.0
+    )
     app = FastAPI(title="Sentinel", version="1.0", docs_url=None, redoc_url=None)
     app.state.service = service
-    public = demo_dir is not None
     public_origin, host = configured_origin() if public else (None, None)
     sessions = DemoSessions(demo_dir, service) if public else None
     current = ContextVar("sentinel_workspace", default=None)
