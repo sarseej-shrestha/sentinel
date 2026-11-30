@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: sentinel-final-demo
+    runtime: docker
+    plan: free
+    branch: sentinel-phase4-integration
+    autoDeployTrigger: off
+    healthCheckPath: /healthz
+    envVars:
+      - key: SENTINEL_QWEN_URL
+        value: https://api.groq.com/openai/v1/chat/completions
+      - key: SENTINEL_QWEN_MODEL
+        value: qwen/qwen3.8-27b
+      - key: SENTINEL_QWEN_TOOLS
+        value: "1"
+      - key: SENTINEL_QWEN_TOKEN
+        sync: false

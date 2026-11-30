@@ -136,4 +136,5 @@ export type Catalog = {
   entities: Record<string, Record<string, string[]>>;
   synthetic: true;
   application_version: string;
+  public_demo?: boolean;
 };

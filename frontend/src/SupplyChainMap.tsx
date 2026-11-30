@@ -45,16 +45,29 @@ export function SupplyChainMap({
   endpoint,
   importedName,
   command,
+  onCommandHandled,
 }: {
   datasetFingerprint: string;
   onSource: (record?: MapContext) => void;
   endpoint: string;
   importedName?: string;
   command?: WorkspaceAction;
+  onCommandHandled: (command: WorkspaceAction) => void;
 }) {
   const storageKey = "sentinel-map-v1:" + datasetFingerprint;
   const stage = useRef<HTMLDivElement>(null);
   const inspected = useRef(0);
+  const inspection = useRef<{
+    path: string;
+    controller: AbortController;
+  } | null>(null);
+  useEffect(
+    () => () => {
+      inspected.current++;
+      inspection.current?.controller.abort();
+    },
+    [],
+  );
   const drag = useRef<{
     id?: string;
     x: number;
@@ -71,6 +84,7 @@ export function SupplyChainMap({
   const [matches, setMatches] = useState<MapNode[]>([]);
   const [warning, setWarning] = useState("");
   const [loading, setLoading] = useState(false);
+  const [detailError, setDetailError] = useState("");
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
   const [connectTarget, setConnectTarget] = useState("");
   const [wiring, setWiring] = useState<{
@@ -285,6 +299,14 @@ export function SupplyChainMap({
   }
   function selectSource(kind?: string, id?: string) {
     inspected.current++;
+    inspection.current?.controller.abort();
+    inspection.current = null;
+    setDetail(null);
+    setDetailError("");
+    reportSource(kind, id);
+  }
+
+  function reportSource(kind?: string, id?: string) {
     onSource(
       kind && id
         ? {
@@ -297,16 +319,18 @@ export function SupplyChainMap({
   }
 
   async function inspect(kind: string, id: string) {
-    const request = ++inspected.current;
-    setDetail(null);
-    onSource();
+    const path = `${endpoint}/record/${kind}/${encodeURIComponent(id)}`;
+    if (inspection.current?.path === path) return;
+    selectSource();
+    const controller = new AbortController();
+    inspection.current = { path, controller };
     try {
       const result = await api<{
         status: string;
         record: Record<string, unknown> | null;
-      }>(`${endpoint}/record/${kind}/${encodeURIComponent(id)}`);
-      if (request !== inspected.current) return;
-      if (result.status === "valid") selectSource(kind, id);
+      }>(path, undefined, controller.signal);
+      if (controller.signal.aborted) return;
+      if (result.status === "valid") reportSource(kind, id);
       setDetail(
         result.record ?? {
           status: result.status,
@@ -314,7 +338,10 @@ export function SupplyChainMap({
         },
       );
     } catch (error) {
-      setWarning((error as Error).message);
+      if (!controller.signal.aborted) setDetailError((error as Error).message);
+    } finally {
+      if (inspection.current?.controller === controller)
+        inspection.current = null;
     }
   }
   function resetMapZoom() {
@@ -330,6 +357,7 @@ export function SupplyChainMap({
     } else if (action.kind === "inspect_map" && action.record) {
       const { kind, record_id } = action.record;
       const identity = `${kind}:${record_id}`;
+      selectSource();
       if (kind === "relationship") {
         setSelected({ type: "edge", id: record_id });
       } else {
@@ -344,8 +372,14 @@ export function SupplyChainMap({
     }
   });
   useEffect(() => {
-    if (ready && command) void runCommand(command);
-  }, [ready, command, runCommand]);
+    if (!ready || !command) return;
+    if (["inspect_map", "fit_map", "reset_map"].includes(command.kind)) {
+      onCommandHandled(command);
+      void runCommand(command);
+    }
+    // Effect Events read current map state without resubscribing this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, command, onCommandHandled]);
 
   function move(event: React.PointerEvent<HTMLDivElement>) {
     if (wiring) {
@@ -672,6 +706,11 @@ export function SupplyChainMap({
                   </>
                 )}
               </>
+            )}
+            {detailError && (
+              <p className="map-warning" role="alert">
+                {detailError}
+              </p>
             )}
             {detail && (
               <details open>

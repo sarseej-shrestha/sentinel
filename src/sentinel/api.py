@@ -1,20 +1,23 @@
 """Same-origin local HTTP adapter. All business decisions stay in Python services."""
 
 import sqlite3
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, JsonValue
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from sentinel import map as supply_map
 from sentinel.application import Application
 from sentinel.chat import Chat, ChatRequest, ChatResponse
 from sentinel.config import AS_OF
+from sentinel.demo import COOKIE, SESSION_SECONDS, DemoSessions, configured_origin
 from sentinel.map_import import Confirm, ImportedMaps, Upload, preview
 from sentinel.nlq.registry import ENTITIES
 from sentinel.published import Published
@@ -158,31 +161,51 @@ class Catalog(StrictModel):
     entities: dict[str, dict[str, list[str]]]
     synthetic: Literal[True]
     application_version: str
+    public_demo: bool = False
 
 
-def create_app(database, state, static_dir=None):
-    service = Application(database, state)
+def create_app(database, state, static_dir=None, *, demo_dir=None, forecast_cache=None):
+    service = Application(database, state, forecast_cache=forecast_cache)
     app = FastAPI(title="Sentinel", version="1.0", docs_url=None, redoc_url=None)
     app.state.service = service
-    published = Published()
+    public = demo_dir is not None
+    public_origin, host = configured_origin() if public else (None, None)
+    sessions = DemoSessions(demo_dir, service) if public else None
+    current = ContextVar("sentinel_workspace", default=None)
+    published = Published(enabled=not public)
     chat = Chat()
     imported_maps = ImportedMaps(state)
+
+    def workspace():
+        scoped = current.get()
+        return scoped[0] if scoped else service
+
+    def maps():
+        scoped = current.get()
+        return scoped[1] if scoped else imported_maps
+
     app.add_middleware(
-        TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"]
+        TrustedHostMiddleware,
+        allowed_hosts=[host] if public else ["127.0.0.1", "localhost", "testserver"],
     )
 
     @app.middleware("http")
     async def local_boundary(request: Request, call_next):
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        write = request.method in {"POST", "PUT", "PATCH", "DELETE"}
+        if public and request.url.path.startswith("/api/published"):
+            return JSONResponse(
+                {"detail": "Published data is available locally only."}, status_code=404
+            )
+        if write:
             origin = request.headers.get("origin")
-            expected = f"{request.url.scheme}://{request.headers.get('host')}"
-            if origin and origin != expected:
+            expected = public_origin or f"{request.url.scheme}://{request.headers.get('host')}"
+            if (public or origin) and origin != expected:
                 return JSONResponse(
-                    {"detail": "Use the local Sentinel application origin."}, status_code=403
+                    {"detail": "Use the Sentinel application origin."}, status_code=403
                 )
             if request.headers.get("x-sentinel-client") != "workspace":
                 return JSONResponse(
-                    {"detail": "A local workspace request is required."}, status_code=403
+                    {"detail": "A Sentinel workspace request is required."}, status_code=403
                 )
             limit = (
                 132000
@@ -190,7 +213,7 @@ def create_app(database, state, static_dir=None):
                 else 16384
             )
             content_length = request.headers.get("content-length", "")
-            if limit > 16384 and not content_length:
+            if (public or limit > 16384) and not content_length:
                 return JSONResponse(
                     {"detail": "A bounded upload length is required."}, status_code=411
                 )
@@ -206,7 +229,35 @@ def create_app(database, state, static_dir=None):
                 return JSONResponse(
                     {"detail": "Request exceeds the local input limit."}, status_code=413
                 )
-        response = await call_next(request)
+        fresh = None
+        if sessions and (request.url.path == "/" or request.url.path.startswith("/api/")):
+            try:
+                identity, created = await run_in_threadpool(
+                    sessions.resolve,
+                    request.cookies.get(COOKIE),
+                    not write and request.url.path in {"/", "/api/catalog"},
+                )
+                if write:
+                    await run_in_threadpool(sessions.allow_write, identity)
+                value = await run_in_threadpool(sessions.workspace, identity)
+            except HTTPException as error:
+                return JSONResponse(
+                    {"detail": error.detail}, status_code=error.status_code, headers=error.headers
+                )
+            token = current.set((*value, identity))
+            try:
+                response = await call_next(request)
+            finally:
+                current.reset(token)
+            if created:
+                fresh = identity
+        else:
+            response = await call_next(request)
+        if fresh:
+            response.set_cookie(
+                COOKIE, fresh, secure=True, httponly=True, samesite="lax", max_age=SESSION_SECONDS
+            )
+
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -250,6 +301,10 @@ def create_app(database, state, static_dir=None):
     async def invalid(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=422)
 
+    @app.get("/healthz")
+    def health():
+        return {"status": "ready"}
+
     @app.get("/api/catalog", response_model=Catalog)
     def catalog():
         return {
@@ -258,11 +313,15 @@ def create_app(database, state, static_dir=None):
             "entities": ENTITIES,
             "synthetic": True,
             "application_version": "1.0",
+            "public_demo": public,
         }
 
     @app.post("/api/chat", response_model=ChatResponse)
     async def ask_qwen(body: ChatRequest, request: Request):
-        return await chat.respond(body, service, published, imported_maps, request)
+        if public and (body.workspace == "published" or body.published is not None):
+            raise HTTPException(404, "Published data is available locally only.")
+        assistant = sessions.chat(current.get()[2]) if sessions else chat
+        return await assistant.respond(body, workspace(), published, maps(), request)
 
     @app.get("/api/published/catalog")
     def published_catalog():
@@ -298,35 +357,37 @@ def create_app(database, state, static_dir=None):
 
     @app.get("/api/imported-maps")
     def list_maps():
-        return imported_maps.list()
+        return maps().list()
 
     @app.post("/api/imported-maps/preview")
     def preview_map(upload: Upload):
         result = preview(upload)
         result.pop("records", None)
         if result.get("digest"):
-            result["chat_preview_id"] = chat.preview_receipt(result)
+            result["chat_preview_id"] = (
+                sessions.chat(current.get()[2]) if sessions else chat
+            ).preview_receipt(result)
         return result
 
     @app.post("/api/imported-maps/confirm")
     def save_map(upload: Confirm):
-        return imported_maps.save(upload)
+        return maps().save(upload)
 
     @app.get("/api/imported-maps/{identity}/seed")
     def imported_seed(identity: str):
-        return imported_maps.get(identity)["graph"]
+        return maps().get(identity)["graph"]
 
     @app.get("/api/imported-maps/{identity}/search")
     def imported_search(identity: str, q: str = Query(min_length=1, max_length=60)):
         return [
             node
-            for node in imported_maps.get(identity)["graph"]["nodes"]
+            for node in maps().get(identity)["graph"]["nodes"]
             if q.casefold() in (node["id"] + " " + node["label"]).casefold()
         ][:30]
 
     @app.get("/api/imported-maps/{identity}/record/{kind}/{key}")
     def imported_record(identity: str, kind: str, key: str):
-        source = imported_maps.get(identity)
+        source = maps().get(identity)
         record = source["records"].get(key if kind == "relationship" else f"{kind}:{key}")
         if record is None:
             raise KeyError("Imported source record unavailable.")
@@ -360,11 +421,11 @@ def create_app(database, state, static_dir=None):
 
     @app.post("/api/analyses", response_model=Analysis)
     def analyze(task: Task):
-        return service.analyze(task)
+        return workspace().analyze(task)
 
     @app.get("/api/analyses/{analysis_id}", response_model=Analysis)
     def analysis(analysis_id: str):
-        return service.store.analysis(analysis_id)
+        return workspace().store.analysis(analysis_id)
 
     @app.get("/api/evidence/{evidence_id}", response_model=Evidence)
     def evidence(
@@ -372,7 +433,7 @@ def create_app(database, state, static_dir=None):
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=25, ge=1, le=100),
     ):
-        return service.store.evidence(evidence_id, offset, limit)
+        return workspace().store.evidence(evidence_id, offset, limit)
 
     @app.get("/api/evidence/{evidence_id}/targets/{target_id}", response_model=SourcePage)
     def source_records(
@@ -383,27 +444,27 @@ def create_app(database, state, static_dir=None):
         kind: Literal["shipment", "supplier", "supplier_event", "inventory", "demand"]
         | None = None,
     ):
-        return service.store.source_records(evidence_id, target_id, offset, limit, kind)
+        return workspace().store.source_records(evidence_id, target_id, offset, limit, kind)
 
     @app.get("/api/proposals/{action_id}", response_model=Action)
     def action(action_id: str):
-        return service.store.action(action_id)
+        return workspace().store.action(action_id)
 
     @app.post("/api/proposals", response_model=Action)
     def propose(request: ProposalRequest):
-        return service.store.propose(**request.model_dump())
+        return workspace().store.propose(**request.model_dump())
 
     @app.post("/api/proposals/{action_id}/decisions", response_model=Action)
     def decide(action_id: str, request: DecisionRequest):
-        return service.store.decide(action_id=action_id, **request.model_dump())
+        return workspace().store.decide(action_id=action_id, **request.model_dump())
 
     @app.get("/api/history", response_model=History)
     def history():
-        return service.store.history_snapshot()
+        return workspace().store.history_snapshot()
 
     @app.get("/api/legacy/{identity}", response_model=list[dict[str, JsonValue]])
     def legacy(identity: str):
-        return service.store.legacy(identity)
+        return workspace().store.legacy(identity)
 
     if static_dir and Path(static_dir).is_dir():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="workspace")

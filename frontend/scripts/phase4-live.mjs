@@ -122,7 +122,7 @@ try {
     page.getByRole("heading", { name: "Untouched final evaluation" }),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "Ask Qwen" }).click();
+  await page.getByRole("button", { name: "Ask Sentinel" }).click();
   const question = "Explain the forecast estimate and what it means.";
   const message = page.getByRole("textbox", { name: "Message" });
   await message.fill(question);
@@ -163,18 +163,20 @@ try {
   proxy.listen(proxyPort, "127.0.0.1");
   await once(proxy, "listening");
   await page.getByRole("button", { name: "Retry message" }).click();
-  await expect(page.getByText(model, { exact: true })).toBeVisible({
+  await expect(page.getByText("Powered by Qwen", { exact: true })).toBeVisible({
     timeout: 48000,
   });
   await expect(page.getByText(/estimate 108.36 units sold/)).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Ask Qwen" })).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Ask Sentinel" }),
+  ).toBeFocused();
   console.log(
     "Browser live pipeline passed for forecast, coverage, lateness, held-out risk, and real Qwen after HTTP 503.",
   );
 
   // Start a real request, close the modal, and navigate before it can render.
-  await page.getByRole("button", { name: "Ask Qwen" }).click();
+  await page.getByRole("button", { name: "Ask Sentinel" }).click();
   holdNextReply = true;
   const started = page.waitForRequest((request) =>
     request.url().endsWith("/api/chat"),
@@ -186,7 +188,7 @@ try {
   await started;
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Supply Chain Map" }).click();
-  await page.getByRole("button", { name: "Ask Qwen" }).click();
+  await page.getByRole("button", { name: "Ask Sentinel" }).click();
   await expect(
     page.getByText("Context · Map · no record selected"),
   ).toBeVisible();
@@ -277,7 +279,7 @@ try {
     .selectOption("S2");
   await page.getByRole("button", { name: "Run analysis", exact: true }).click();
   await expect(page.locator(".result-lead")).toContainText("7 late / 31");
-  await page.getByRole("button", { name: "Ask Qwen" }).click();
+  await page.getByRole("button", { name: "Ask Sentinel" }).click();
   await message.fill("Show me the records behind that number.");
   await page.getByRole("button", { name: "Send message" }).click();
   const captured = page.getByRole("button", {
@@ -309,7 +311,7 @@ try {
     }),
   }).then((response) => response.json());
   await page.getByRole("button", { name: "History", exact: true }).click();
-  await page.getByRole("button", { name: "Ask Qwen" }).click();
+  await page.getByRole("button", { name: "Ask Sentinel" }).click();
   await message.fill("Draft a note for the saved Supplier B review.");
   await page.getByRole("button", { name: "Send message" }).click();
   const useDraft = page.getByRole("button", {
@@ -353,7 +355,7 @@ try {
     "Draft proposal, explicit save, failed-save preservation, and retry passed against the existing review service.",
   );
 
-  await page.getByRole("button", { name: "Ask Qwen" }).click();
+  await page.getByRole("button", { name: "Ask Sentinel" }).click();
   await message.fill("Open the spreadsheet import dialog");
   await page.getByRole("button", { name: "Send message" }).click();
   const openImport = page.getByRole("button", {
@@ -389,7 +391,7 @@ try {
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   );
-  await page.getByRole("button", { name: "Ask Qwen" }).click();
+  await page.getByRole("button", { name: "Ask Sentinel" }).click();
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
   assert.deepEqual(
     (await new AxeBuilder({ page }).include("dialog").analyze()).violations.map(

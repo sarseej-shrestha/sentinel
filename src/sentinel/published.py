@@ -45,9 +45,11 @@ def seasonal_intervals(histories, horizon=14):
 
 
 class Published:
-    def __init__(self):
+    def __init__(self, *, enabled=True):
+        self.bundle = self.manifest = None
+        if not enabled:
+            return
         path = Path(os.getenv("SENTINEL_PUBLISHED_DIR", str(ROOT))) / "bundle.joblib"
-        self.bundle = None
         try:
             metadata = json.loads(path.with_name("manifest.json").read_text())
             if (

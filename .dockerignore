@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!requirements.txt
+!requirements-lock.txt
+!pyproject.toml
+!src/
+!src/**
+!frontend/
+!frontend/**
+frontend/node_modules
+frontend/dist
+frontend/test-results
+frontend/.env*
+src/**/__pycache__
+!scripts/
+!scripts/build_demo_fixture.py

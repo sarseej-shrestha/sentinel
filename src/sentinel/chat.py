@@ -221,12 +221,13 @@ def validate_follow_up(content, context):
 
 
 class Chat:
-    def __init__(self):
+    def __init__(self, *, slots=None, before_call=None):
+        self.before_call = before_call
         self.endpoint = os.getenv("SENTINEL_QWEN_URL")
         self.model = os.getenv("SENTINEL_QWEN_MODEL", DEFAULT_MODEL)
         self.token = os.getenv("SENTINEL_QWEN_TOKEN")
         self.tools = os.getenv("SENTINEL_QWEN_TOOLS", "1") == "1"
-        self.slots = asyncio.Semaphore(1)
+        self.slots = slots if slots is not None else asyncio.Semaphore(1)
         self.continuations = OrderedDict()
         self.previews = OrderedDict()
 
@@ -405,7 +406,22 @@ class Chat:
                 )
             params["tools"] = schemas
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
+        if self.before_call:
+            from starlette.concurrency import run_in_threadpool
+
+            await run_in_threadpool(self.before_call)
+        if (
+            self.endpoint == "https://api.groq.com/openai/v1/chat/completions"
+            and self.model == "qwen/qwen3.8-27b"
+        ):
+            params["reasoning_effort"] = "none"
         response = await client.post(self.endpoint, headers=headers, json=params)
+        if response.status_code == 429 and self.before_call:
+            raise HTTPException(
+                429,
+                "The model provider is busy. Wait before retrying.",
+                headers={"Retry-After": "60"},
+            )
         response.raise_for_status()
         try:
             choice = response.json()["choices"][0]
@@ -436,7 +452,9 @@ class Chat:
         if not self.endpoint:
             raise HTTPException(
                 503,
-                "Qwen is offline. Start the configured local model service, then retry your message.",
+                "Qwen is unavailable. Try again when the demo provider is configured."
+                if self.before_call
+                else "Qwen is offline. Start the configured local model service, then retry your message.",
             )
         retrieved = False
         if context.scope.analysis_id and RECORD_QUESTION.search(body.message):
@@ -552,7 +570,10 @@ class Chat:
             ) from None
         except httpx.HTTPError:
             raise HTTPException(
-                503, "Qwen is unavailable. Check that the configured model is running, then retry."
+                503,
+                "Qwen is temporarily unavailable. Keep your message and retry later."
+                if self.before_call
+                else "Qwen is unavailable. Check that the configured model is running, then retry.",
             ) from None
 
     def render(self, context, answer, handles, notice=None, *, body=None):

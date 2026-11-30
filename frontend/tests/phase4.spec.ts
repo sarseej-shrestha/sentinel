@@ -50,10 +50,10 @@ test("chat traps focus, retains text after failure and retries", async ({
     await route.fulfill({ status, json });
   });
   await page.goto("/");
-  const trigger = page.getByRole("button", { name: "Ask Qwen" });
+  const trigger = page.getByRole("button", { name: "Ask Sentinel" });
   await trigger.focus();
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Sentinel assistant" });
+  const dialog = page.getByRole("dialog", { name: "Sentinel" });
   const message = dialog.getByRole("textbox", { name: "Message" });
   await expect(message).toBeFocused();
   await message.fill("Where is the evidence?");
@@ -63,6 +63,22 @@ test("chat traps focus, retains text after failure and retries", async ({
   await dialog.getByRole("button", { name: "Retry message" }).click();
   await expect(dialog.getByText("Inspect the selected source.")).toBeVisible();
   await expect(message).toHaveValue("");
+  const turn = dialog.getByRole("article");
+  const user = turn.locator(".chat-bubble-user");
+  const sentinel = turn.locator(".chat-bubble-sentinel");
+  await expect(user.getByText("You", { exact: true })).toBeVisible();
+  await expect(sentinel.getByText("Sentinel", { exact: true })).toBeVisible();
+  await expect(turn.getByText("Test double", { exact: true })).toHaveCount(0);
+  await page.setViewportSize({ width: 360, height: 450 });
+  const conversation = dialog.getByRole("region", { name: "Conversation" });
+  expect(
+    await conversation.evaluate(
+      (region) => region.scrollWidth - region.clientWidth,
+    ),
+  ).toBe(0);
+  expect((await user.boundingBox())!.x).toBeGreaterThan(
+    (await sentinel.boundingBox())!.x,
+  );
   expect(
     (await new AxeBuilder({ page }).include("dialog").analyze()).violations,
   ).toEqual([]);

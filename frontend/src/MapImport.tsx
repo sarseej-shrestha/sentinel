@@ -40,12 +40,14 @@ export function MapWorkspace({
   onMapChange,
   onPreview,
   command,
+  onCommandHandled,
 }: {
   datasetFingerprint: string;
   onSource: (record?: MapContext) => void;
   onMapChange: (identity: string) => void;
   onPreview: (token?: string) => void;
   command?: WorkspaceAction;
+  onCommandHandled: (command: WorkspaceAction) => void;
 }) {
   const selector = useRef<HTMLSelectElement>(null);
   const [maps, setMaps] = useState<SavedMap[]>([]);
@@ -117,6 +119,7 @@ export function MapWorkspace({
         importedName={maps.find(({ id }) => id === active)?.name}
         endpoint={active ? "/imported-maps/" + active : "/map"}
         onSource={onSource}
+        onCommandHandled={onCommandHandled}
         command={
           requestedMap(command) === undefined ||
           requestedMap(command) === active

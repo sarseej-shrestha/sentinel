@@ -54,7 +54,7 @@ def fixture_forecasts(con):
 
 
 class Application:
-    def __init__(self, database, state):
+    def __init__(self, database, state, *, forecast_cache=None):
         self.database = Path(database).resolve()
         if not self.database.is_file():
             raise ValueError("Build the versioned synthetic database before launching")
@@ -63,7 +63,15 @@ class Application:
         with duckdb.connect(str(self.database), read_only=True) as con:
             con.execute("SELECT excluded_demand_count, demand_source_ids FROM risk_view LIMIT 0")
             con.execute("SELECT shipment_source_ids FROM supplier_view LIMIT 0")
-            self.fixture_forecasts = fixture_forecasts(con)
+            if forecast_cache is None:
+                self.fixture_forecasts = fixture_forecasts(con)
+            else:
+                cached = json.loads(Path(forecast_cache).read_text())
+                if cached["dataset_fingerprint"] != self.dataset_fingerprint:
+                    raise ValueError("Forecast cache must match the active fixture.")
+                self.fixture_forecasts = {
+                    tuple(history): output for history, output in cached["forecasts"]
+                }
         self.console = Console(self.database)
 
     def fixture_forecast(self, values, horizon):

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowRight,
@@ -942,6 +942,9 @@ export default function App() {
   const [activeMap, setActiveMap] = useState("");
   const [previewId, setPreviewId] = useState<string>();
   const [mapCommand, setMapCommand] = useState<WorkspaceAction>();
+  const clearMapCommand = useCallback((handled: WorkspaceAction) => {
+    setMapCommand((current) => (current === handled ? undefined : current));
+  }, []);
   const [assistantNote, setAssistantNote] = useState<{
     id: string;
     text: string;
@@ -1336,30 +1339,38 @@ export default function App() {
             <HistoryIcon size={19} />
             <span>History</span>
           </button>
-          <button
-            className={`nav-task ${view === "published" ? "active" : ""}`}
-            aria-label="Published data"
-            aria-current={view === "published" ? "page" : undefined}
-            onClick={() => {
-              if (view !== "published") setPublishedContext(undefined);
-              setView("published");
-            }}
-          >
-            <LineChart size={19} aria-hidden="true" />
-            <span>Published data</span>
-          </button>
+          {catalog && !catalog.public_demo && (
+            <button
+              className={`nav-task ${view === "published" ? "active" : ""}`}
+              aria-label="Published data"
+              aria-current={view === "published" ? "page" : undefined}
+              onClick={() => {
+                if (view !== "published") setPublishedContext(undefined);
+                setView("published");
+              }}
+            >
+              <LineChart size={19} aria-hidden="true" />
+              <span>Published data</span>
+            </button>
+          )}
         </nav>
         <div className="sidebar-bottom">
           <div className="local-badge">
             <span className={catalog ? "online-dot" : "offline-dot"} />
             {catalog
-              ? "Local workspace connected"
-              : "Connecting to local service"}
+              ? catalog.public_demo
+                ? "Public demo connected"
+                : "Local workspace connected"
+              : "Connecting to Sentinel"}
           </div>
           <p>
-            Single-user · Synthetic data
+            {catalog?.public_demo
+              ? "Temporary workspace · Synthetic data"
+              : "Single-user · Synthetic data"}
             <br />
-            Human-reviewed simulations
+            {catalog?.public_demo
+              ? "Published datasets are local only"
+              : "Human-reviewed simulations"}
           </p>
           <small>SIGSEGV / CMPS 4200</small>
         </div>
@@ -1413,6 +1424,7 @@ export default function App() {
               onMapChange={setActiveMap}
               onPreview={setPreviewId}
               command={mapCommand}
+              onCommandHandled={clearMapCommand}
               datasetFingerprint={catalog?.dataset_fingerprint ?? "loading"}
             />
           ) : view === "history" ? (
